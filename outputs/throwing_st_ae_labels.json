@@ -1,0 +1,20 @@
+[
+  {
+    "result": "throwing_1.st_ae.behaviours.json",
+    "chunk_id": "person_0001:2",
+    "behaviour": "throwing",
+    "split": "train"
+  },
+  {
+    "result": "throwing_2.st_ae.behaviours.json",
+    "chunk_id": "person_0001:2",
+    "behaviour": "throwing",
+    "split": "train"
+  },
+  {
+    "result": "throwing_3.st_ae.behaviours.json",
+    "chunk_id": "person_0001:2",
+    "behaviour": "throwing",
+    "split": "train"
+  }
+]

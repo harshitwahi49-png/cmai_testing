@@ -1,0 +1,30 @@
+# 3D Spatio-Temporal Multiple Instance Learning (3D-MIL) Configuration
+data_dir: "./data"
+checkpoints_dir: "./checkpoints"
+outputs_dir: "./outputs"
+
+# Video preprocessing & bag partitioning
+num_segments: 16
+frames_per_segment: 8
+frame_size: [112, 112]
+crop_top_ratio: 0.08
+use_optical_flow: true
+min_normal_clips: 10
+calm_baseline_seconds: 1.5
+
+# Model architecture
+backbone: "lightweight_3d"  # "lightweight_3d" or "r3d_18"
+pretrained_backbone: false
+feature_dim: 512
+dropout: 0.6
+
+# Training hyperparameters
+batch_size: 4
+epochs: 50
+lr: 1.0e-4
+weight_decay: 1.0e-4
+margin: 1.0
+sparsity_weight: 8.0e-5
+smoothness_weight: 8.0e-5
+num_workers: 0
+seed: 42

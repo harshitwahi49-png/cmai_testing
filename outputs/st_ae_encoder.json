@@ -1,0 +1,11 @@
+{
+  "factory": "st_ae_encoder:STAutoencoderEncoder",
+  "kwargs": {
+    "checkpoint_path": "outputs/st_ae.pt"
+  },
+  "identity": {
+    "model": "pose_spatiotemporal_autoencoder",
+    "version": "1.0",
+    "preprocessing": "13_joints_xy_resampled_16_masked"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "window_seconds": 2.0,
+  "overlap": 0.5,
+  "max_gap_seconds": 1.0,
+  "min_frames": 3,
+  "min_valid_fraction": 0.15,
+  "min_shared_fraction": 0.5,
+  "similarity_threshold": 0.8,
+  "smoothing_alpha": 0.5,
+  "min_event_seconds": 1.0,
+  "pose_weight": 1.0,
+  "motion_weight": 1.0,
+  "video_weight": 1.0
+}

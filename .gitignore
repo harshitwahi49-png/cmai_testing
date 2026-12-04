@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pyo
+.ultralytics/
+yolo11n.pt
+.conda/
+.venv/
+Agitation-Detection-Video/
