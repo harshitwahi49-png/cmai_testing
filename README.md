@@ -68,3 +68,18 @@ Outputs:
 - `./checkpoints/best_3d_mil.pth`
 - `./outputs/mil_training_curves.png`
 - `./outputs/mil_timeline_<video>.png`
+
+---
+
+## Streamlit Web App & Deployment
+
+Run the interactive web app locally:
+```bash
+streamlit run app.py
+```
+
+### Deploy to Streamlit Community Cloud
+1. Go to [share.streamlit.io](https://share.streamlit.io/) and sign in with GitHub.
+2. Click **Create app** → **Yup, I have an app**.
+3. Select repository `harshitwahi49-png/cmai_testing`, branch `main`, and main file path `app.py`.
+4. Click **Deploy** (uses `requirements.txt` with `opencv-python-headless` and `checkpoints/best_3d_mil.pth`).
