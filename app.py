@@ -282,7 +282,7 @@ def run_yolo(
                         color = (70, 170, 255)
                         tag = CLASSES.get(cls_id, str(cls_id))
                     cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                    label = f"{tag} #{track_id} ({score:.2f})"
+                    label = f"{score:.2f}"
                     cv2.putText(
                         display,
                         label,
