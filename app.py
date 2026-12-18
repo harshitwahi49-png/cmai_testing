@@ -82,6 +82,8 @@ def _transcode_h264(src_path: Path) -> bytes:
                     str(src_path),
                     "-vcodec",
                     "libx264",
+                    "-preset",
+                    "ultrafast",
                     "-pix_fmt",
                     "yuv420p",
                     "-movflags",
@@ -171,6 +173,7 @@ def run_yolo(
     confidence: float,
     frame_scores: np.ndarray | None = None,
     threshold: float = 0.50,
+    progress_cb=None,
 ) -> Tuple[bytes, List[dict]]:
     model = load_yolo()
     cap = cv2.VideoCapture(str(path))
@@ -179,6 +182,7 @@ def run_yolo(
     fps = float(cap.get(cv2.CAP_PROP_FPS) or 25.0)
     width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    total_frames = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
 
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as annotated:
         annotated_path = Path(annotated.name)
@@ -187,6 +191,7 @@ def run_yolo(
     kalman: dict[int, BoxKalman] = {}
     motion_ema: dict[int, float] = {}
     prev_gray: np.ndarray | None = None
+    last_detections: List[tuple] = []
     rows: List[dict] = []
     frame_i = 0
 
@@ -203,36 +208,53 @@ def run_yolo(
             )
             prev_gray = curr_gray
 
-            results = model.track(
-                frame,
-                persist=True,
-                tracker="bytetrack.yaml",
-                conf=confidence,
-                imgsz=480,
-                classes=list(CLASSES),
-                verbose=False,
-            )
-            result = results[0]
             display = frame.copy()
             is_agitated_frame = (
                 frame_scores is not None
                 and frame_i < len(frame_scores)
                 and float(frame_scores[frame_i]) >= threshold
             )
-            if result.boxes is not None and len(result.boxes) > 0:
-                boxes = result.boxes.xyxy.cpu().numpy()
-                scores = result.boxes.conf.cpu().numpy()
-                class_ids = result.boxes.cls.cpu().numpy().astype(int)
-                ids = (
-                    result.boxes.id.cpu().numpy().astype(int)
-                    if result.boxes.id is not None
-                    else np.full(len(boxes), -1)
+
+            # Run YOLO every 2nd frame for 2x speedup; Kalman filter carries boxes on odd frames
+            if frame_i % 2 == 0 or not last_detections:
+                results = model.track(
+                    frame,
+                    persist=True,
+                    tracker="bytetrack.yaml",
+                    conf=confidence,
+                    imgsz=384,
+                    classes=list(CLASSES),
+                    verbose=False,
                 )
+                result = results[0]
+                last_detections = []
+                if result.boxes is not None and len(result.boxes) > 0:
+                    boxes = result.boxes.xyxy.cpu().numpy()
+                    scores = result.boxes.conf.cpu().numpy()
+                    class_ids = result.boxes.cls.cpu().numpy().astype(int)
+                    ids = (
+                        result.boxes.id.cpu().numpy().astype(int)
+                        if result.boxes.id is not None
+                        else np.full(len(boxes), -1)
+                    )
+                    for box, score, cls_id, track_id in zip(boxes, scores, class_ids, ids):
+                        smoother = kalman.setdefault(int(track_id), BoxKalman(box))
+                        smooth_box = smoother.update(box) if track_id >= 0 else box
+                        last_detections.append((smooth_box, float(score), int(cls_id), int(track_id)))
+            else:
+                updated = []
+                for smooth_box, score, cls_id, track_id in last_detections:
+                    if track_id >= 0 and track_id in kalman:
+                        pred = kalman[track_id].filter.predict()[:4, 0]
+                        updated.append((pred, score, cls_id, track_id))
+                    else:
+                        updated.append((smooth_box, score, cls_id, track_id))
+                last_detections = updated
+
+            if last_detections:
                 smoothed_items = []
                 person_motions = []
-                for box, score, cls_id, track_id in zip(boxes, scores, class_ids, ids):
-                    smoother = kalman.setdefault(int(track_id), BoxKalman(box))
-                    smooth_box = smoother.update(box) if track_id >= 0 else box
+                for smooth_box, score, cls_id, track_id in last_detections:
                     x1, y1, x2, y2 = np.rint(smooth_box).astype(int)
                     cx1, cy1 = max(0, x1), max(0, y1)
                     cx2, cy2 = min(width, x2), min(height, y2)
@@ -281,6 +303,8 @@ def run_yolo(
                     )
             writer.write(display)
             frame_i += 1
+            if progress_cb is not None and (frame_i % 10 == 0 or frame_i >= total_frames):
+                progress_cb(min(1.0, frame_i / total_frames), frame_i, total_frames)
     finally:
         cap.release()
         writer.release()
@@ -324,6 +348,7 @@ def analyze_video_entry(
     threshold: float,
     do_yolo: bool,
     confidence: float,
+    progress_cb=None,
 ) -> dict:
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(video_bytes)
@@ -343,7 +368,13 @@ def analyze_video_entry(
         ann_bytes = None
         detections: List[dict] = []
         if do_yolo:
-            ann_bytes, detections = run_yolo(tmp_path, confidence, frame_scores=scores, threshold=threshold)
+            ann_bytes, detections = run_yolo(
+                tmp_path,
+                confidence,
+                frame_scores=scores,
+                threshold=threshold,
+                progress_cb=progress_cb,
+            )
 
         return {
             "name": name,
@@ -416,8 +447,17 @@ def main() -> None:
         results: List[dict] = []
         progress = st.progress(0, text="Starting analysis...")
         for idx, (name, vbytes, suffix) in enumerate(queued_videos, start=1):
-            progress.progress((idx - 1) / len(queued_videos), text=f"Analyzing {name} ({idx}/{len(queued_videos)})...")
-            results.append(analyze_video_entry(name, vbytes, suffix, threshold, do_yolo, confidence))
+            base = (idx - 1) / len(queued_videos)
+            span = 1.0 / len(queued_videos)
+            progress.progress(base, text=f"Analyzing {name} ({idx}/{len(queued_videos)})...")
+
+            def _on_frame(frac: float, cur: int, tot: int, _b=base, _s=span, _n=name, _i=idx):
+                progress.progress(
+                    min(0.99, _b + _s * frac),
+                    text=f"Tracking {_n} ({_i}/{len(queued_videos)}): frame {cur}/{tot}",
+                )
+
+            results.append(analyze_video_entry(name, vbytes, suffix, threshold, do_yolo, confidence, progress_cb=_on_frame))
         progress.empty()
         st.session_state["batch_results"] = results
         st.session_state["batch_threshold"] = threshold
