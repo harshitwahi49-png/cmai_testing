@@ -182,11 +182,14 @@ class VideoBagDataset(Dataset):
         self.frame_size = tuple(cfg["frame_size"])
         self.crop_top_ratio = float(cfg["crop_top_ratio"])
         self.use_optical_flow = bool(cfg["use_optical_flow"])
+        self._cache: Dict[int, Tuple[torch.Tensor, int, str]] = {}
 
     def __len__(self) -> int:
         return len(self.video_paths)
 
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, int, str]:
+        if idx in self._cache:
+            return self._cache[idx]
         path = self.video_paths[idx]
         rgb, _ = read_video_frames(
             path,
@@ -199,4 +202,6 @@ class VideoBagDataset(Dataset):
             frames_per_segment=self.frames_per_segment,
             use_optical_flow=self.use_optical_flow,
         )
-        return bag, self.label, path.name
+        item = (bag, self.label, path.name)
+        self._cache[idx] = item
+        return item
