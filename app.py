@@ -367,7 +367,14 @@ def main() -> None:
             }
             for r in results
         ]
-        st.dataframe(summary_rows, use_container_width=True, hide_index=True)
+        headers = list(summary_rows[0].keys())
+        md_lines = [
+            "| " + " | ".join(headers) + " |",
+            "| " + " | ".join("---" for _ in headers) + " |",
+        ]
+        for row in summary_rows:
+            md_lines.append("| " + " | ".join(str(row[h]) for h in headers) + " |")
+        st.markdown("\n".join(md_lines))
 
         csv_buf = io.StringIO()
         writer = csv.DictWriter(csv_buf, fieldnames=list(summary_rows[0]))
