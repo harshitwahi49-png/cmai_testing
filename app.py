@@ -132,7 +132,12 @@ def score_mil(path: Path) -> Tuple[np.ndarray, float, int]:
     return frame_scores, float(fps), len(frames)
 
 
-def run_yolo(path: Path, confidence: float) -> Tuple[bytes, List[dict]]:
+def run_yolo(
+    path: Path,
+    confidence: float,
+    frame_scores: np.ndarray | None = None,
+    threshold: float = 0.50,
+) -> Tuple[bytes, List[dict]]:
     model = load_yolo()
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
@@ -177,9 +182,19 @@ def run_yolo(path: Path, confidence: float) -> Tuple[bytes, List[dict]]:
                     smoother = kalman.setdefault(int(track_id), BoxKalman(box))
                     smooth_box = smoother.update(box) if track_id >= 0 else box
                     x1, y1, x2, y2 = np.rint(smooth_box).astype(int)
-                    color = (35, 205, 145) if cls_id == 0 else (70, 170, 255)
+                    is_agitated_frame = (
+                        frame_scores is not None
+                        and frame_i < len(frame_scores)
+                        and float(frame_scores[frame_i]) >= threshold
+                    )
+                    if cls_id == 0:
+                        color = (45, 65, 230) if is_agitated_frame else (35, 205, 145)
+                        tag = "person [AGITATED]" if is_agitated_frame else "person [CALM]"
+                    else:
+                        color = (70, 170, 255)
+                        tag = CLASSES.get(cls_id, str(cls_id))
                     cv2.rectangle(display, (x1, y1), (x2, y2), color, 2)
-                    label = f"{CLASSES.get(cls_id, str(cls_id))} #{track_id} ({score:.2f})"
+                    label = f"{tag} #{track_id} ({score:.2f})"
                     cv2.putText(
                         display,
                         label,
@@ -262,7 +277,7 @@ def analyze_video_entry(
         ann_bytes = None
         detections: List[dict] = []
         if do_yolo:
-            ann_bytes, detections = run_yolo(tmp_path, confidence)
+            ann_bytes, detections = run_yolo(tmp_path, confidence, frame_scores=scores, threshold=threshold)
 
         return {
             "name": name,
@@ -290,7 +305,7 @@ def main() -> None:
     with st.sidebar:
         st.header("Detection Settings")
         threshold = st.slider("Agitation alert threshold", 0.30, 0.85, 0.50, 0.01)
-        do_yolo = st.checkbox("Include person & object tracking overlay", value=False)
+        do_yolo = st.checkbox("Show person & object tracking boxes", value=True)
         confidence = st.slider("Tracking confidence", 0.10, 0.90, 0.25, 0.05, disabled=not do_yolo)
 
     source_mode = st.radio(
@@ -407,6 +422,11 @@ def main() -> None:
                     fig = plot_alert_timeline(r["scores"], r["fps"], r["name"], active_thresh)
                     st.pyplot(fig, use_container_width=True)
                     plt.close(fig)
+
+                    c_dur, c_mean, c_peak = st.columns(3)
+                    c_dur.metric("Duration", f"{r['duration']:.1f} s")
+                    c_mean.metric("Mean Score", f"{r['mean_score']:.3f}")
+                    c_peak.metric("Peak Score", f"{r['peak_score']:.3f}")
 
                     st.video(r["ann_bytes"] if r["ann_bytes"] is not None else r["video_bytes"])
 

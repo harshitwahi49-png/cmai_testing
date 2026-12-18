@@ -16,12 +16,12 @@ calm_baseline_seconds: 1.5
 backbone: "lightweight_3d"  # "lightweight_3d" or "r3d_18"
 pretrained_backbone: false
 feature_dim: 512
-dropout: 0.6
+dropout: 0.2
 
 # Training hyperparameters
 batch_size: 4
 epochs: 50
-lr: 1.0e-4
+lr: 3.0e-4
 weight_decay: 1.0e-4
 margin: 1.0
 sparsity_weight: 8.0e-5
