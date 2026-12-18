@@ -53,7 +53,7 @@ def plot_training_curves(history: dict[str, list[float]], out_path: Path) -> Non
     plt.close(fig)
 
 
-def train(cfg: dict) -> Path:
+def train(cfg: dict, resume_ckpt: Path | None = None) -> Path:
     set_seed(int(cfg.get("seed", 42)))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -108,6 +108,10 @@ def train(cfg: dict) -> Path:
         pretrained=bool(cfg.get("pretrained_backbone", False)),
         dropout=float(cfg.get("dropout", 0.6)),
     ).to(device)
+    if resume_ckpt is not None and resume_ckpt.exists():
+        state = torch.load(resume_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(state["model_state_dict"])
+        print(f"Resumed weights from {resume_ckpt} (prev loss={state.get('loss', 'n/a')})")
 
     criterion = MILRankingLoss(
         margin=float(cfg.get("margin", 1.0)),
@@ -183,6 +187,7 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--resume", type=Path, default=None)
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -190,7 +195,7 @@ def main() -> None:
         cfg["epochs"] = args.epochs
     if args.batch_size is not None:
         cfg["batch_size"] = args.batch_size
-    train(cfg)
+    train(cfg, resume_ckpt=args.resume)
 
 
 if __name__ == "__main__":
