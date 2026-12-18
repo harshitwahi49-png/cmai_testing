@@ -151,6 +151,8 @@ def run_yolo(
     writer = _open_video_writer(annotated_path, fps, (width, height))
 
     kalman: dict[int, BoxKalman] = {}
+    motion_ema: dict[int, float] = {}
+    prev_gray: np.ndarray | None = None
     rows: List[dict] = []
     frame_i = 0
 
@@ -159,6 +161,14 @@ def run_yolo(
             ok, frame = cap.read()
             if not ok:
                 break
+            curr_gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            diff_map = (
+                cv2.absdiff(curr_gray, prev_gray).astype(np.float32) / 255.0
+                if prev_gray is not None
+                else np.zeros_like(curr_gray, dtype=np.float32)
+            )
+            prev_gray = curr_gray
+
             results = model.track(
                 frame,
                 persist=True,
@@ -169,6 +179,11 @@ def run_yolo(
             )
             result = results[0]
             display = frame.copy()
+            is_agitated_frame = (
+                frame_scores is not None
+                and frame_i < len(frame_scores)
+                and float(frame_scores[frame_i]) >= threshold
+            )
             if result.boxes is not None and len(result.boxes) > 0:
                 boxes = result.boxes.xyxy.cpu().numpy()
                 scores = result.boxes.conf.cpu().numpy()
@@ -178,18 +193,34 @@ def run_yolo(
                     if result.boxes.id is not None
                     else np.full(len(boxes), -1)
                 )
+                smoothed_items = []
+                person_motions = []
                 for box, score, cls_id, track_id in zip(boxes, scores, class_ids, ids):
                     smoother = kalman.setdefault(int(track_id), BoxKalman(box))
                     smooth_box = smoother.update(box) if track_id >= 0 else box
                     x1, y1, x2, y2 = np.rint(smooth_box).astype(int)
-                    is_agitated_frame = (
-                        frame_scores is not None
-                        and frame_i < len(frame_scores)
-                        and float(frame_scores[frame_i]) >= threshold
-                    )
+                    cx1, cy1 = max(0, x1), max(0, y1)
+                    cx2, cy2 = min(width, x2), min(height, y2)
+                    roi = diff_map[cy1:cy2, cx1:cx2]
+                    inst_motion = float(np.mean(roi)) if roi.size > 0 else 0.0
+                    key = int(track_id) if track_id >= 0 else -1
+                    ema = 0.35 * inst_motion + 0.65 * motion_ema.get(key, inst_motion)
+                    motion_ema[key] = ema
                     if cls_id == 0:
-                        color = (45, 65, 230) if is_agitated_frame else (35, 205, 145)
-                        tag = "person [AGITATED]" if is_agitated_frame else "person [CALM]"
+                        person_motions.append(ema)
+                    smoothed_items.append((x1, y1, x2, y2, score, cls_id, track_id, ema))
+
+                max_person_motion = max(person_motions) if person_motions else 0.0
+                multi_person = len(person_motions) > 1
+
+                for x1, y1, x2, y2, score, cls_id, track_id, ema in smoothed_items:
+                    if cls_id == 0:
+                        if multi_person:
+                            person_active = is_agitated_frame and ema >= max(0.012, 0.55 * max_person_motion)
+                        else:
+                            person_active = is_agitated_frame and ema >= 0.004
+                        color = (45, 65, 230) if person_active else (35, 205, 145)
+                        tag = "person [AGITATED]" if person_active else "person [CALM]"
                     else:
                         color = (70, 170, 255)
                         tag = CLASSES.get(cls_id, str(cls_id))
