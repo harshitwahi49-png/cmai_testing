@@ -56,13 +56,47 @@ class BoxKalman:
 
 
 def _open_video_writer(out_path: Path, fps: float, size: Tuple[int, int]) -> cv2.VideoWriter:
-    """Open an MP4 VideoWriter, preferring H.264 (avc1) for browser playback."""
-    for codec in ("avc1", "mp4v"):
-        writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*codec), fps, size)
-        if writer.isOpened():
-            return writer
-        writer.release()
+    """Open an MP4 VideoWriter."""
+    writer = cv2.VideoWriter(str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+    if writer.isOpened():
+        return writer
+    writer.release()
     raise RuntimeError(f"Could not open VideoWriter for {out_path}")
+
+
+def _transcode_h264(src_path: Path) -> bytes:
+    """Transcode mp4v to browser-playable H.264 (yuv420p) if imageio-ffmpeg is available."""
+    try:
+        import subprocess
+        import imageio_ffmpeg
+
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        with tempfile.NamedTemporaryFile(suffix="_h264.mp4", delete=False) as dst:
+            dst_path = Path(dst.name)
+        try:
+            subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-y",
+                    "-i",
+                    str(src_path),
+                    "-vcodec",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-movflags",
+                    "+faststart",
+                    str(dst_path),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return dst_path.read_bytes()
+        finally:
+            dst_path.unlink(missing_ok=True)
+    except Exception:
+        return src_path.read_bytes()
 
 
 def _discover_samples() -> Dict[str, Path]:
@@ -174,6 +208,7 @@ def run_yolo(
                 persist=True,
                 tracker="bytetrack.yaml",
                 conf=confidence,
+                imgsz=480,
                 classes=list(CLASSES),
                 verbose=False,
             )
@@ -250,7 +285,7 @@ def run_yolo(
         cap.release()
         writer.release()
 
-    ann_bytes = annotated_path.read_bytes()
+    ann_bytes = _transcode_h264(annotated_path)
     annotated_path.unlink(missing_ok=True)
     return ann_bytes, rows
 
